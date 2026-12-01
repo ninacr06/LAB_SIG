@@ -50,7 +50,6 @@
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 
   <script>
-    // 1. Cambiá estas coordenadas por el centro de tu espacio público
     const map = L.map('map').setView([10.0153, -84.2210], 19);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -115,7 +114,6 @@
         },
 
         style: function(feature) {
-          // Color de líneas y áreas según la categoría
           const colores = {
             sendero: '#8d5524', hilera_arboles: '#2e7d32', cancha: '#e65100',
             skate_park: '#6a1b9a', parque_infantil: '#c2185b'
