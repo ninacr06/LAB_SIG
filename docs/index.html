@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mapa temático del espacio público</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+
+  <style>
+    html, body { margin: 0; height: 100%; }
+    #map { height: 100vh; }
+
+    .panel {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 1000;
+      background: white;
+      padding: 10px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.25);
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+    }
+
+    .panel label { display: block; margin-bottom: 8px; }
+
+    .panel button {
+      padding: 6px 10px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+  <div class="panel">
+    <label>
+      <input type="checkbox" id="filtro" />
+      Ocultar datos anteriores a 7 días
+    </label>
+    <button id="mostrar">Mostrar todas</button>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+  <script>
+    // 1. Cambiá estas coordenadas por el centro de tu espacio público
+    const map = L.map('map').setView([10.0153, -84.2210], 19);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    const cluster = L.markerClusterGroup();
+    const lineLayer = L.geoJSON();
+
+    cluster.addTo(map);
+    lineLayer.addTo(map);
+
+    let allData = null;
+    let cutoffDate = null;
+    const DIAS = 7;
+
+    function popupHtml(p) {
+      let html = `<strong>${p.category || p.osm_tag || 'Punto'}</strong><br>`;
+
+      if (p.timestamp) html += `Fecha: ${p.timestamp}<br>`;
+      if (p.note) html += `Nota: ${p.note}<br>`;
+
+      if (p.photo) {
+        html += `<img src="media/${p.photo}" style="max-width:200px; display:block; margin-top:5px;"><br>`;
+      }
+
+      if (p.audio) {
+        html += `<audio controls src="media/${p.audio}" style="margin-top:5px;"></audio><br>`;
+      }
+
+      return html;
+    }
+
+    function render() {
+      cluster.clearLayers();
+      lineLayer.clearLayers();
+
+      if (!allData) return;
+
+      L.geoJSON(allData, {
+        filter: function(feature) {
+          if (!cutoffDate) return true;
+
+          const t = feature.properties && feature.properties.timestamp;
+          if (!t) return true;
+
+          const d = new Date(t);
+          if (isNaN(d)) return true;
+
+          return d >= cutoffDate;
+        },
+
+        pointToLayer: function(feature, latlng) {
+          return L.marker(latlng);
+        },
+
+        onEachFeature: function(feature, layer) {
+          if (feature.properties) {
+            layer.bindPopup(popupHtml(feature.properties));
+          }
+        },
+
+        style: function(feature) {
+          // Color de líneas y áreas según la categoría
+          const colores = {
+            sendero: '#8d5524', hilera_arboles: '#2e7d32', cancha: '#e65100',
+            skate_park: '#6a1b9a', parque_infantil: '#c2185b'
+          };
+          const c = feature.properties && feature.properties.category;
+          if (c === 'recorrido') return { color: '#1565c0', weight: 2, opacity: 0.5, dashArray: '4 6' };
+          return { color: colores[c] || '#1565c0', weight: 4 };
+        }
+      }).eachLayer(function(layer) {
+        if (layer instanceof L.Marker) {
+          cluster.addLayer(layer);
+        } else {
+          lineLayer.addLayer(layer);
+        }
+      });
+    }
+
+    fetch('parque.geojson')
+      .then(resp => resp.json())
+      .then(data => {
+        allData = data;
+        render();
+      })
+      .catch(err => {
+        console.error('Error cargando parque.geojson:', err);
+        alert('No se pudo cargar parque.geojson. Revisá la ruta y la consola.');
+      });
+
+    document.getElementById('filtro').addEventListener('change', function(e) {
+      if (e.target.checked) {
+        cutoffDate = new Date(Date.now() - DIAS * 24 * 60 * 60 * 1000);
+      } else {
+        cutoffDate = null;
+      }
+      render();
+    });
+
+    document.getElementById('mostrar').addEventListener('click', function() {
+      document.getElementById('filtro').checked = false;
+      cutoffDate = null;
+      render();
+    });
+  </script>
+</body>
+</html>
