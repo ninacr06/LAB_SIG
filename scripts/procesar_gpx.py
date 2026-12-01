@@ -2,8 +2,6 @@
 """
 procesar_gpx.py
 ----------------
-Persona A - LAB_SIG (Mapeo de parque comunal)
-
 Lee todos los archivos GPX exportados por OSMTracker que estan dentro de
 data/raw/<captura>/*.gpx, junto con sus fotos/audios enlazados, y genera:
 
@@ -192,11 +190,27 @@ def group_tag_waypoints(others):
     return groups
 
 
-def group_to_geometry(points):
+LINE_CATS = {"sendero", "hilera_arboles"}
+POLYGON_CATS = {"cancha", "skate_park", "parque_infantil"}
+
+
+def split_point_groups(groups):
+    """En categorias de punto, cada waypoint es un elemento distinto."""
+    result = []
+    for g in groups:
+        cat = g["category"]
+        if cat is None or cat in LINE_CATS | POLYGON_CATS:
+            result.append(g)
+        else:
+            result.extend({"category": cat, "points": [p]} for p in g["points"])
+    return result
+
+
+def group_to_geometry(points, category=None):
     coords = [[p["lon"], p["lat"]] for p in points]
     if len(coords) == 1:
         return {"type": "Point", "coordinates": coords[0]}
-    if len(coords) == 2:
+    if len(coords) == 2 or category not in POLYGON_CATS:
         return {"type": "LineString", "coordinates": coords}
     ring = coords[:]
     if ring[0] != ring[-1]:
@@ -204,10 +218,42 @@ def group_to_geometry(points):
     return {"type": "Polygon", "coordinates": [ring]}
 
 
-def build_features(gpx_path, author="A"):
+def read_track(path):
+    """Puntos del recorrido (<trkpt>) grabado por OSMTracker."""
+    root = ET.parse(path).getroot()
+    pts = []
+    for t in root.findall(".//g:trkpt", GPX_NS):
+        time_el = t.find("g:time", GPX_NS)
+        pts.append({
+            "lat": float(t.get("lat")),
+            "lon": float(t.get("lon")),
+            "time": time_el.text if time_el is not None else None,
+        })
+    return pts
+
+
+def category_from_filename(stem):
+    """Para capturas que solo tienen foto o audio: usa el inicio del nombre."""
+    name = normalize(stem.replace("_", " ")) + " "
+    for alias, cat in ALIAS_LOOKUP.items():
+        if alias != "parque" and name.startswith(alias + " "):
+            return cat
+    return None
+
+
+def read_author(folder):
+    f = folder / "autor.txt"
+    return f.read_text(encoding="utf-8").strip() if f.exists() else None
+
+
+def build_features(gpx_path):
+    author = read_author(gpx_path.parent)
     meta_name, wpts = parse_gpx(gpx_path)
     media, others = split_media_and_tags(wpts)
-    groups = group_tag_waypoints(others)
+    groups = split_point_groups(group_tag_waypoints(others))
+    if not groups and media:
+        groups = [{"category": category_from_filename(gpx_path.stem),
+                   "points": [media[0]]}]
 
     features = []
     for g in groups:
@@ -242,7 +288,21 @@ def build_features(gpx_path, author="A"):
         features.append({
             "type": "Feature",
             "properties": props,
-            "geometry": group_to_geometry(points),
+            "geometry": group_to_geometry(points, category),
+        })
+
+    track = read_track(gpx_path)
+    if len(track) >= 2:
+        features.append({
+            "type": "Feature",
+            "properties": {
+                "category": "recorrido", "osm_tag": None,
+                "timestamp": track[0]["time"], "author": author,
+                "photo": None, "audio": None, "note": None,
+                "source_file": gpx_path.name,
+            },
+            "geometry": {"type": "LineString",
+                         "coordinates": [[p["lon"], p["lat"]] for p in track]},
         })
 
     return features, media
